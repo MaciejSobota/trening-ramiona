@@ -1,4 +1,4 @@
-import { DAYS, EXERCISES } from './plan.js';
+import { DAYS, ex } from './plan.js';
 
 // ---------- daty (lokalne, bez stref) ----------
 export const pad = (n) => String(n).padStart(2, '0');
@@ -12,7 +12,8 @@ export function diffDays(a, b) {
 }
 export const dow = (s) => parse(s).getDay();
 // Plan przesunięty o dzień: we wtorek robimy plan z poniedziałku, w środę wtorkowy itd.
-export const planDay = (s) => DAYS[(dow(s) + 6) % 7];
+export const planKey = (s) => (dow(s) + 6) % 7;
+export const planDay = (s) => DAYS[planKey(s)];
 export const WEEKDAYS = ['Niedziela', 'Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota'];
 const plDate = new Intl.DateTimeFormat('pl-PL', { day: 'numeric', month: 'long' });
 const plShort = new Intl.DateTimeFormat('pl-PL', { day: 'numeric', month: 'short' });
@@ -57,8 +58,8 @@ export function previous(workouts, exId, lo, hi, before) {
   return null;
 }
 
-export function suggestion(prev, item, step) {
-  const bw = EXERCISES[item.ex].bw;
+export function suggestion(prev, item, step, exId = item.ex) {
+  const bw = ex(exId).bw;
   const { lo, hi } = item;
   if (!prev) return { kg: bw ? 0 : '', text: bw ? `Pierwszy raz: masa ciała, celuj w ${lo}–${hi} powt.` : `Pierwszy raz: dobierz ciężar na ${lo}–${hi} powt., 1–2 w zapasie.` };
   const sets = prev.sets;
@@ -82,7 +83,7 @@ export const setCount = (w) => Object.values(w.ex || {}).reduce((a, e) => a + do
 
 // najlepszy wynik serii dla ćwiczenia: e1RM albo (dla masy ciała bez obciążenia) powtórzenia
 export function bestOf(exId, sets) {
-  const bw = EXERCISES[exId].bw;
+  const bw = ex(exId).bw;
   let best = 0;
   for (const s of sets) {
     const kg = num(s.kg), r = num(s.reps);
@@ -107,13 +108,16 @@ export function streak(byDate) {
 }
 
 // Rekord kopiuje strukturę dnia z planu dla danej daty.
-export function ensureWorkout(w, date, wi) {
-  const day = planDay(date);
+// w.swap: {ćwiczenie z planu: ćwiczenie faktycznie robione}; perm: zamiany na stałe {"dzień:ćwiczenie": zamiennik}.
+export function ensureWorkout(w, date, wi, perm = {}) {
+  const day = planDay(date), key = planKey(date);
   w = w || { date, ex: {} };
   w.dow = dow(date);
   w.week = wi.week;
+  w.swap ||= {};
   for (const it of day.items) {
-    const e = (w.ex[it.ex] ||= { lo: it.lo, hi: it.hi, sets: [] });
+    if (!w.swap[it.ex]) w.swap[it.ex] = w.ex[it.ex] ? it.ex : perm[`${key}:${it.ex}`] || it.ex;
+    const e = (w.ex[w.swap[it.ex]] ||= { lo: it.lo, hi: it.hi, sets: [] });
     const n = setsFor(it, wi);
     while (e.sets.length < n) e.sets.push({ kg: '', reps: '', done: false });
   }

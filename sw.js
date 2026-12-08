@@ -1,6 +1,6 @@
 // Offline: pokazuje wersję z pamięci od razu, w tle pobiera nowszą.
 // Po zmianie plików podbij VERSION.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/plan.js', 'js/db.js', 'js/logic.js', 'js/chart.js',
   'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 

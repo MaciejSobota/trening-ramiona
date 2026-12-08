@@ -139,3 +139,12 @@ figcaption { text-align: center; color: var(--muted); font-size: 13px; margin-to
 .chart { width: 100%; height: auto; display: block; }
 .chart .grid { stroke: var(--line); }
 .chart .axis { fill: var(--muted); font-size: 10px; }
+
+.swap { border: 0; background: var(--field); color: var(--accent); border-radius: 8px; width: 34px; height: 30px; font-size: 17px; }
+.cab { font-size: 11px; font-weight: 700; color: var(--accent); background: var(--field); border-radius: 5px; padding: 1px 6px; }
+.opts { display: grid; gap: 6px; margin: 12px 0; }
+.opt { display: flex; justify-content: space-between; align-items: center; gap: 8px; border: 0; border-radius: 10px; background: var(--field); color: var(--text); font: 16px inherit; padding: 12px; text-align: left; }
+.opt small { color: var(--muted); }
+.opt.on { outline: 2px solid var(--accent); }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.seg label { background: var(--field); border-radius: 10px; padding: 10px; font-size: 14px; display: flex; gap: 6px; align-items: center; }
