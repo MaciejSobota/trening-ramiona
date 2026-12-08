@@ -24,7 +24,11 @@ async function init() {
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   window.addEventListener('hashchange', route);
   route();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    // nowa wersja apki: przeładuj raz, żeby od razu było widać zmiany
+    if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+  }
 }
 const resort = () => { list = [...byDate.values()].sort((a, b) => (a.date < b.date ? 1 : -1)); };
 async function saveSetting(k, v) { S[k] = v; await db.setSetting(k, v); }
