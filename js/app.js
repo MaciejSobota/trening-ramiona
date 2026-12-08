@@ -2,7 +2,7 @@ import { DAYS, EXERCISES, START_DEFAULT } from './plan.js';
 import * as db from './db.js';
 import {
   today, fmt, parse, addDays, diffDays, dow, niceDate, shortDate, weekInfo, setsFor, num, kgStr,
-  doneSets, isDone, previous, suggestion, volume, setCount, bestOf, bestBefore, streak, ensureWorkout, pad,
+  planDay, WEEKDAYS, doneSets, isDone, previous, suggestion, volume, setCount, bestOf, bestBefore, streak, ensureWorkout, pad,
 } from './logic.js';
 import { lineChart } from './chart.js';
 
@@ -39,7 +39,7 @@ function route() {
 // ---------- DZIŚ ----------
 function viewToday(date = today()) {
   const wi = weekInfo(date, S);
-  const day = DAYS[dow(date)];
+  const day = planDay(date);
   cur = ensureWorkout(structuredClone(byDate.get(date)) || null, date, wi);
   const isToday = date === today();
   const needBackup = list.length && (!S.lastBackup || diffDays(S.lastBackup.slice(0, 10), today()) >= 7);
@@ -81,8 +81,8 @@ function viewToday(date = today()) {
     <header class="top">
       ${isToday ? '' : `<a class="back" href="#dzis">← Dziś</a>`}
       <div class="sub">${niceDate(date)} · ${wi.label}</div>
-      <h1>${day.name}</h1>
-      <div class="sub">${day.focus} · <b>${wi.armSets} serie</b> na ramiona${wi.deload ? ' · lżej niż zwykle' : ''}</div>
+      <h1>${WEEKDAYS[dow(date)]}</h1>
+      <div class="sub">Plan: ${day.name} · ${day.focus} · <b>${wi.armSets} serie</b> na ramiona${wi.deload ? ' · lżej niż zwykle' : ''}</div>
     </header>
     ${needBackup ? `<a class="banner" href="#ustawienia">${S.lastBackup ? `Ostatnia kopia danych: ${shortDate(S.lastBackup.slice(0, 10))}` : 'Nie masz jeszcze kopii danych'}. Zrób kopię →</a>` : ''}
     ${cards}

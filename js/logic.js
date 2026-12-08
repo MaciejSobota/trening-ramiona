@@ -11,6 +11,9 @@ export function diffDays(a, b) {
   return Math.round((Date.UTC(yb, mb - 1, db) - Date.UTC(ya, ma - 1, da)) / 86400000);
 }
 export const dow = (s) => parse(s).getDay();
+// Plan przesunięty o dzień: we wtorek robimy plan z poniedziałku, w środę wtorkowy itd.
+export const planDay = (s) => DAYS[(dow(s) + 6) % 7];
+export const WEEKDAYS = ['Niedziela', 'Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota'];
 const plDate = new Intl.DateTimeFormat('pl-PL', { day: 'numeric', month: 'long' });
 const plShort = new Intl.DateTimeFormat('pl-PL', { day: 'numeric', month: 'short' });
 export const niceDate = (s) => plDate.format(parse(s));
@@ -105,7 +108,7 @@ export function streak(byDate) {
 
 // Rekord kopiuje strukturę dnia z planu dla danej daty.
 export function ensureWorkout(w, date, wi) {
-  const day = DAYS[dow(date)];
+  const day = planDay(date);
   w = w || { date, ex: {} };
   w.dow = dow(date);
   w.week = wi.week;
