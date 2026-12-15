@@ -32,9 +32,33 @@ async function restoreOldPlan() {
   await db.setSetting('restore1215', true);
 }
 
+// ---------- przesunięcie planu z 16.12.2026 ----------
+// Tydzień 1 od poniedziałku 14.12, plan bez przesunięcia dni. Maciek wskazał: wpis z 15.12 (trening górny)
+// ma być pod 14.12, wpis z 9.12 (dzisiejszy, plan wtorkowy) pod 15.12. Pozostałe wpisy lecą o dzień wstecz,
+// bo przy starym przesunięciu data d miała plan dnia d-1, więc plan zostaje ten sam.
+// Kopia wszystkich wpisów sprzed zmiany: ustawienie migrBackup2.
+async function movePlan() {
+  if (await db.getSetting('migr1216', false)) return;
+  const ws = await db.all('workouts');
+  await db.setSetting('migrBackup2', { workouts: ws, start: await db.getSetting('start', null) });
+  const target = (d) => (d === '2026-12-15' ? '2026-12-14' : d === '2026-12-09' ? '2026-12-15' : addDays(d, -1));
+  const out = new Map();
+  for (const w of [...ws].sort((a, b) => (a.date === '2026-12-15' || a.date === '2026-12-09' ? -1 : 0) - (b.date === '2026-12-15' || b.date === '2026-12-09' ? -1 : 0))) {
+    const to = target(w.date);
+    const n = { ...w, date: to, dow: dow(to) };
+    const prev = out.get(to);
+    out.set(to, prev ? { ...n, ...prev, ex: { ...n.ex, ...prev.ex }, swap: { ...n.swap, ...prev.swap } } : n);
+  }
+  await db.clear('workouts');
+  for (const w of out.values()) { w.week = weekInfo(w.date, { start: '2026-12-14', after4: 'stay' }).week; await db.put('workouts', w); }
+  await db.setSetting('start', '2026-12-14');
+  await db.setSetting('migr1216', true);
+}
+
 // ---------- start ----------
 async function init() {
   await restoreOldPlan();
+  await movePlan();
   for (const k of Object.keys(S)) S[k] = await db.getSetting(k, S[k]);
   Object.assign(CUSTOM, S.custom);
   const ws = await db.all('workouts');

@@ -11,8 +11,8 @@ export function diffDays(a, b) {
   return Math.round((Date.UTC(yb, mb - 1, db) - Date.UTC(ya, ma - 1, da)) / 86400000);
 }
 export const dow = (s) => parse(s).getDay();
-// Plan przesunięty o dzień: we wtorek robimy plan z poniedziałku, w środę wtorkowy itd.
-export const planKey = (s) => (dow(s) + 6) % 7;
+// Plan idzie według dnia tygodnia (od 16.12.2026 bez przesunięcia): pn = poniedziałek z planu. planKey = numer dnia w DAYS.
+export const planKey = (s) => dow(s);
 export const planDay = (s) => DAYS[planKey(s)];
 export const WEEKDAYS = ['Niedziela', 'Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota'];
 const plDate = new Intl.DateTimeFormat('pl-PL', { day: 'numeric', month: 'long' });
