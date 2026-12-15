@@ -15,9 +15,32 @@ let cur = null; // edytowany trening
 const GROUP_LABEL = { biceps: 'Biceps', triceps: 'Triceps', inne: 'Reszta' };
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
+// ---------- jednorazowa migracja z 15.12.2026 ----------
+// Start planu przesunięty z 8.12 na 14.12 (poniedziałek) i bez przesunięcia dni.
+// Wpisy z 8.12 (trening górny, wpisany 14.12) i 9.12 (wpisany 15.12) trafiają pod właściwe daty.
+// Oryginały zostają w ustawieniu 'migrBackup'.
+async function migrate() {
+  if (await db.getSetting('migr1215', false)) return;
+  const ws = await db.all('workouts');
+  await db.setSetting('migrBackup', { workouts: ws, start: S.start });
+  const have = new Map(ws.map((w) => [w.date, w]));
+  for (const [from, to] of Object.entries({ '2026-12-08': '2026-12-14', '2026-12-09': '2026-12-15' })) {
+    const src = have.get(from);
+    if (!src) continue;
+    const dst = have.get(to);
+    const w = dst ? { ...src, ...dst, ex: { ...src.ex, ...dst.ex }, swap: { ...src.swap, ...dst.swap } } : { ...src };
+    w.date = to; w.dow = dow(to); w.week = 1;
+    await db.put('workouts', w);
+    await db.del('workouts', from);
+  }
+  await saveSetting('start', '2026-12-14');
+  await db.setSetting('migr1215', true);
+}
+
 // ---------- start ----------
 async function init() {
   for (const k of Object.keys(S)) S[k] = await db.getSetting(k, S[k]);
+  await migrate();
   Object.assign(CUSTOM, S.custom);
   const ws = await db.all('workouts');
   byDate = new Map(ws.map((w) => [w.date, w]));
