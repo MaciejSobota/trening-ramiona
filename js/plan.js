@@ -1,7 +1,7 @@
 // Plan Jeffa Nipparda „Daily Arm Training Program”, wpisany na sztywno.
 // sets: 'arm' = liczba serii zależna od tygodnia (2 / 3 / 4 / 4), liczba = stała.
 
-export const START_DEFAULT = '2026-12-14';
+export const START_DEFAULT = '2026-12-08';
 
 export const EXERCISES = {
   preacher_curl:     { name: 'DB Preacher Curl', group: 'biceps' },
