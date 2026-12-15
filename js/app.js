@@ -15,8 +15,26 @@ let cur = null; // edytowany trening
 const GROUP_LABEL = { biceps: 'Biceps', triceps: 'Triceps', inne: 'Reszta' };
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
+// ---------- cofnięcie zmiany z 15.12.2026 ----------
+// Przywraca wpisy z kopii zrobionej przed przeniesieniem (ustawienie migrBackup) i start planu 8.12.
+// Stan sprzed przywrócenia zostaje w ustawieniu migrAfter.
+async function restoreOldPlan() {
+  if (await db.getSetting('restore1215', false)) return;
+  const bk = await db.getSetting('migrBackup', null);
+  if (bk) {
+    const now = await db.all('workouts');
+    await db.setSetting('migrAfter', now);
+    const keep = new Set(bk.workouts.map((w) => w.date));
+    for (const w of now) if ((w.date === '2026-12-14' || w.date === '2026-12-15') && !keep.has(w.date)) await db.del('workouts', w.date);
+    for (const w of bk.workouts) await db.put('workouts', w);
+    await db.setSetting('start', '2026-12-08');
+  }
+  await db.setSetting('restore1215', true);
+}
+
 // ---------- start ----------
 async function init() {
+  await restoreOldPlan();
   for (const k of Object.keys(S)) S[k] = await db.getSetting(k, S[k]);
   Object.assign(CUSTOM, S.custom);
   const ws = await db.all('workouts');
