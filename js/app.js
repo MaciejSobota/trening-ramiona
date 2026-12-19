@@ -8,7 +8,7 @@ import { lineChart } from './chart.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const main = $('#main');
-const S = { start: START_DEFAULT, after4: 'stay', step: 2.5, rest: 120, lastBackup: null, custom: {}, swaps: {}, alias: {} };
+const S = { start: START_DEFAULT, after4: 'stay', step: 2.5, rest: 120, lastBackup: null, custom: {}, swaps: {}, alias: {}, prog: {} };
 let byDate = new Map();
 let list = []; // treningi malejąco po dacie
 let cur = null; // edytowany trening
@@ -404,56 +404,122 @@ function viewCalendar(ym) {
 }
 
 // ---------- PROGRES ----------
+// historia jednego ćwiczenia: lista sesji od najstarszej
+function sessionsOf(id) {
+  return [...list].reverse().filter((w) => w.ex?.[id] && doneSets(w.ex[id]).length).map((w) => {
+    const sets = doneSets(w.ex[id]);
+    return { date: w.date, sets, kg: Math.max(...sets.map((x) => num(x.kg))), reps: Math.max(...sets.map((x) => num(x.reps))),
+      e1: bestOf(id, sets), vol: sets.reduce((a, x) => a + num(x.kg) * num(x.reps), 0) };
+  });
+}
+const METRICS = {
+  kg: { label: 'Ciężar', unit: 'kg', get: (x) => x.kg, hint: 'najcięższa seria' },
+  e1: { label: '1RM', unit: 'kg', get: (x) => x.e1, hint: 'szacowany max' },
+  reps: { label: 'Powt.', unit: 'powt.', get: (x) => x.reps, hint: 'najwięcej w serii' },
+  vol: { label: 'Objętość', unit: 'kg', get: (x) => x.vol, hint: 'kg × powt. w sesji' },
+};
+const spark = (vals) => {
+  if (vals.length < 2) return '';
+  const mn = Math.min(...vals), mx = Math.max(...vals), r = mx - mn || 1;
+  const pts = vals.map((v, i) => `${(i / (vals.length - 1)) * 56 + 2},${18 - ((v - mn) / r) * 16}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 60 20"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+};
+
 function viewProgress(exId) {
   if (exId && S.alias[exId]) exId = S.alias[exId];
   if (exId && (EXERCISES[exId] || CUSTOM[exId])) return viewExercise(exId);
-  const curWeek = weekInfo(today(), S).week;
-  const weeks = [];
-  for (let wk = Math.max(1, curWeek - 7); wk <= curWeek; wk++) {
-    const c = { biceps: 0, triceps: 0 };
-    for (const w of list) if (weekInfo(w.date, S).week === wk) for (const [id, e] of Object.entries(w.ex)) if (c[exOf(id).group] !== undefined) c[exOf(id).group] += doneSets(e).length;
-    const target = weekInfo(addDays(S.start, (wk - 1) * 7), S).armSets * 7;
-    weeks.push({ wk, ...c, target });
-  }
-  const maxV = Math.max(1, ...weeks.map((w) => Math.max(w.target, w.biceps, w.triceps)));
-  const bars = weeks.map((w) => `<div class="wk">
-      <div class="bars"><i class="b" style="height:${(w.biceps / maxV) * 100}%"></i><i class="t" style="height:${(w.triceps / maxV) * 100}%"></i><em style="bottom:${(w.target / maxV) * 100}%"></em></div>
-      <span>T${w.wk}</span><small>${w.biceps} / ${w.triceps} z ${w.target}</small></div>`).join('');
+  const t = today();
 
-  const groups = { biceps: [], triceps: [], inne: [] };
-  for (const [id, ex] of Object.entries({ ...EXERCISES, ...CUSTOM })) {
-    const hist = list.filter((w) => w.ex?.[id] && doneSets(w.ex[id]).length);
-    if (S.alias[id] || (!PLAN_IDS.has(id) && !hist.length)) continue;
-    const last = hist[0];
-    const lastTxt = last ? doneSets(last.ex[id]).map((s) => `${kgStr(num(s.kg))}×${s.reps}`).join(', ') : 'jeszcze nie robione';
-    groups[ex.group].push(`<a class="li" href="#progres/${id}"><span>${ex.name}</span><small>${last ? shortDate(last.date) + ': ' : ''}${lastTxt}</small></a>`);
-  }
-  // możliwe duplikaty: ćwiczenia z historią, które różnią się tylko sprzętem w nazwie
+  // ćwiczenia z historią
+  const items = Object.entries({ ...EXERCISES, ...CUSTOM }).filter(([id]) => !S.alias[id])
+    .map(([id, e]) => ({ id, e, ses: sessionsOf(id) })).filter((x) => x.ses.length);
+  items.sort((a, b) => (a.ses[a.ses.length - 1].date < b.ses[b.ses.length - 1].date ? 1 : -1));
+
+  // możliwe duplikaty
   const gear = new Set(['cable', 'db', 'ez', 'machine', 'smith', 'single', 'arm', 'seated', 'standing', 'lying', 'barbell']);
   const core = (n) => n.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !gear.has(w)).join('');
-  const withHist = Object.entries({ ...EXERCISES, ...CUSTOM }).filter(([id]) => !S.alias[id])
-    .map(([id, e]) => ({ id, e, n: list.filter((w) => w.ex?.[id] && doneSets(w.ex[id]).length).length })).filter((x) => x.n);
   const pairs = [];
-  for (let a = 0; a < withHist.length; a++) for (let b = a + 1; b < withHist.length; b++) {
-    const x = withHist[a], y = withHist[b];
-    if (core(x.e.name) && core(x.e.name) === core(y.e.name)) pairs.push([x, y]);
+  for (let a = 0; a < items.length; a++) for (let b = a + 1; b < items.length; b++)
+    if (core(items[a].e.name) && core(items[a].e.name) === core(items[b].e.name)) pairs.push([items[a], items[b]]);
+  const dupHtml = pairs.length ? `<section class="card list"><h3>Możliwe duplikaty</h3><p class="muted">To samo ćwiczenie pod różnymi nazwami? Połącz, a historia i wykres będą wspólne.</p>${pairs.map(([x, y]) => {
+    const to = PLAN_IDS.has(y.id) && !PLAN_IDS.has(x.id) ? y : PLAN_IDS.has(x.id) && !PLAN_IDS.has(y.id) ? x : (y.ses.length > x.ses.length ? y : x), from = to === x ? y : x;
+    return `<div class="li"><span>${x.e.name} (${x.ses.length}×) ≈ ${y.e.name} (${y.ses.length}×)</span><button class="btn small" data-from="${from.id}" data-to="${to.id}">Połącz w „${to.e.name}”</button></div>`; }).join('')}</section>` : '';
+
+  if (!items.length) {
+    main.innerHTML = `<header class="top"><h1>Progres</h1></header>${dupHtml}<section class="card"><div class="empty">Po pierwszym zakończonym treningu pojawi się tu wykres ciężaru, rekordy i zmiana od startu.</div></section>`;
+    return;
   }
-  const dupHtml = pairs.length ? `<section class="card list"><h3>Możliwe duplikaty</h3><p class="muted">To samo ćwiczenie pod różnymi nazwami? Połącz, a historia i wykres będą wspólne.</p>${pairs.map(([x, y], i) => {
-    const to = PLAN_IDS.has(y.id) && !PLAN_IDS.has(x.id) ? y : PLAN_IDS.has(x.id) && !PLAN_IDS.has(y.id) ? x : (y.n > x.n ? y : x), from = to === x ? y : x;
-    return `<div class="li"><span>${x.e.name} (${x.n}×) ≈ ${y.e.name} (${y.n}×)</span><button class="btn small" data-from="${from.id}" data-to="${to.id}">Połącz w „${to.e.name}”</button></div>`; }).join('')}</section>` : '';
-  main.innerHTML = `
-    <header class="top"><h1>Progres</h1></header>
-    ${dupHtml}
-    <section class="card">
-      <h3>Serie na ramiona w tygodniu</h3>
-      <div class="weeks">${bars}</div>
-      <div class="legend"><i class="sw b"></i> biceps <i class="sw t"></i> triceps <i class="sw tg"></i> cel z planu</div>
-    </section>
-    ${Object.entries(groups).map(([g, items]) => `<section class="card list"><h3><span class="tag ${g}">${GROUP_LABEL[g]}</span></h3>${items.join('')}</section>`).join('')}`;
+
+  // ustawienia wykresu
+  const P = S.prog || {};
+  const pick = items.find((x) => x.id === P.ex) || items.find((x) => x.e.group !== 'inne') || items[0];
+  const bwFree = pick.e.bw && pick.ses.every((x) => x.kg === 0);
+  let metric = METRICS[P.metric] ? P.metric : 'kg';
+  if (bwFree && (metric === 'kg' || metric === 'e1')) metric = 'reps';
+  const range = P.range || 'all';
+  const cut = range === 'all' ? '0000-00-00' : addDays(t, range === '4' ? -28 : -84);
+  const m = METRICS[metric];
+  const pts = pick.ses.filter((x) => x.date >= cut).map((x) => ({ x: x.date, y: m.get(x) }));
+  const first = pts[0]?.y, lastV = pts[pts.length - 1]?.y, rec = pts.length ? Math.max(...pts.map((p) => p.y)) : 0;
+  const diff = pts.length > 1 ? lastV - first : 0;
+  const fmtV = (v) => kgStr(Math.round(v * 10) / 10);
+  const opts = ['biceps', 'triceps', 'inne'].map((g) => {
+    const os = items.filter((x) => x.e.group === g).map((x) => `<option value="${x.id}"${x.id === pick.id ? ' selected' : ''}>${x.e.name}</option>`).join('');
+    return os ? `<optgroup label="${GROUP_LABEL[g]}">${os}</optgroup>` : '';
+  }).join('');
+  const chartCard = `<section class="card">
+    <div class="form"><select id="pEx" aria-label="ćwiczenie">${opts}</select></div>
+    <div class="pills">${Object.entries(METRICS).filter(([k]) => !(bwFree && (k === 'kg' || k === 'e1'))).map(([k, v]) => `<button class="pill${k === metric ? ' on' : ''}" data-metric="${k}">${v.label}</button>`).join('')}</div>
+    <div class="pills">${[['4', '4 tyg.'], ['12', '12 tyg.'], ['all', 'Wszystko']].map(([k, l]) => `<button class="pill${k === range ? ' on' : ''}" data-range="${k}">${l}</button>`).join('')}</div>
+    <div class="chartbox">${lineChart(pts, { unit: m.unit })}</div>
+    <div class="stats"><div><b>${pts.length ? fmtV(first) : '–'}</b><span>start</span></div><div><b>${pts.length ? fmtV(lastV) : '–'}</b><span>teraz</span></div>
+      <div><b class="${diff > 0 ? 'pos' : diff < 0 ? 'neg' : ''}">${diff > 0 ? '+' : ''}${fmtV(diff)}</b><span>zmiana</span></div><div><b>${pts.length ? fmtV(rec) : '–'}</b><span>rekord</span></div></div>
+    <p class="muted center">${m.hint} · ${pick.ses.length} ${pick.ses.length === 1 ? 'trening' : 'treningów'} · <a href="#progres/${pick.id}">szczegóły</a></p>
+  </section>`;
+
+  // zmiana od pierwszego treningu
+  const gains = items.filter((x) => x.ses.length >= 2).map((x) => {
+    const f = x.ses[0], l = x.ses[x.ses.length - 1];
+    const free = x.e.bw && x.ses.every((y) => y.kg === 0);
+    const a = free ? f.reps : f.e1, b = free ? l.reps : l.e1;
+    return { x, free, f, l, pct: a ? ((b - a) / a) * 100 : 0 };
+  }).sort((p, q) => q.pct - p.pct);
+  const gainHtml = gains.length ? `<section class="card list"><h3>Zmiana od pierwszego treningu</h3>${gains.map(({ x, free, f, l, pct }) => `<a class="li row2" href="#progres/${x.id}">
+      <span>${x.e.name}<small>${free ? `${f.reps} → ${l.reps} powt.` : `${fmtV(f.kg)} → ${fmtV(l.kg)} kg`} · ${x.ses.length}×</small></span>
+      <span class="${pct > 0.5 ? 'pos' : pct < -0.5 ? 'neg' : ''}">${spark(x.ses.map((y) => (free ? y.reps : y.e1)))} ${pct > 0 ? '+' : ''}${Math.round(pct)}%</span></a>`).join('')}</section>` : '';
+
+  // rekordy
+  const prs = [];
+  for (const x of items) {
+    let best = 0;
+    x.ses.forEach((y, i) => { const v = x.e.bw && y.kg === 0 ? y.reps : y.e1; if (i > 0 && v > best * 1.001) prs.push({ date: y.date, name: x.e.name, v, kg: y.kg, reps: y.reps, free: x.e.bw && y.kg === 0 }); best = Math.max(best, v); });
+  }
+  prs.sort((a, b) => (a.date < b.date ? 1 : -1));
+  const prHtml = prs.length ? `<section class="card list"><h3>Ostatnie rekordy</h3>${prs.slice(0, 8).map((r) => `<div class="li row2"><span>${r.name}<small>${shortDate(r.date)}</small></span><span>🏆 ${r.free ? r.reps + ' powt.' : fmtV(r.kg) + ' kg × ' + r.reps}</span></div>`).join('')}</section>` : '';
+
+  // stoi w miejscu
+  const stuck = items.filter((x) => x.ses.length >= 4).map((x) => {
+    const v = x.ses.map((y) => (x.e.bw && y.kg === 0 ? y.reps : y.e1));
+    const before = Math.max(...v.slice(0, -3)), recent = Math.max(...v.slice(-3));
+    return { x, stuck: recent <= before * 1.001 };
+  }).filter((r) => r.stuck);
+  const stuckHtml = stuck.length ? `<section class="card list"><h3>Bez rekordu od 3 treningów</h3><p class="muted">Rozważ więcej powtórzeń przy tym samym ciężarze, dłuższą przerwę albo zmianę ćwiczenia.</p>${stuck.map((r) => `<a class="li" href="#progres/${r.x.id}"><span>${r.x.e.name}</span></a>`).join('')}</section>` : '';
+
+  // ostatnie treningi: sprawdzenie, co faktycznie zostało zapisane
+  const recent = list.filter(isDone).slice(0, 7);
+  const recHtml = `<section class="card list"><h3>Ostatnie treningi</h3><p class="muted">Co dokładnie zapisałeś. Dotknij dzień, żeby poprawić.</p>${recent.map((w) => `<a class="li" href="#dzis/${w.date}"><span><b>${WEEKDAYS[dow(w.date)]} ${shortDate(w.date)}</b></span>${
+    Object.entries(w.ex).filter(([, e]) => doneSets(e).length).map(([id, e]) => `<small>${exOf(id).name}: ${doneSets(e).map((x) => `${kgStr(num(x.kg))}×${x.reps}`).join(', ')}</small>`).join('')}</a>`).join('')}</section>`;
+
+  main.innerHTML = `<header class="top"><h1>Progres</h1></header>${dupHtml}${chartCard}${gainHtml}${prHtml}${stuckHtml}${recHtml}`;
+
+  const setP = async (patch) => { await saveSetting('prog', { ...S.prog, ...patch }); viewProgress(); };
+  $('#pEx').onchange = (e) => setP({ ex: e.target.value });
+  main.querySelectorAll('[data-metric]').forEach((b) => b.onclick = () => setP({ metric: b.dataset.metric }));
+  main.querySelectorAll('[data-range]').forEach((b) => b.onclick = () => setP({ range: b.dataset.range }));
   main.querySelectorAll('[data-from]').forEach((b) => b.onclick = async () => {
-    const f = b.dataset.from, t = b.dataset.to;
-    if (!confirm(`Połączyć „${exOf(f).name}” z „${exOf(t).name}”? Cała historia pierwszego przejdzie do drugiego.`)) return;
-    await applyMerge({ [f]: t });
+    const f = b.dataset.from, to = b.dataset.to;
+    if (!confirm(`Połączyć „${exOf(f).name}” z „${exOf(to).name}”? Cała historia pierwszego przejdzie do drugiego.`)) return;
+    await applyMerge({ [f]: to });
     viewProgress();
   });
 }
