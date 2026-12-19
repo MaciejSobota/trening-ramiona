@@ -55,11 +55,44 @@ async function movePlan() {
   await db.setSetting('migr1216', true);
 }
 
+// ---------- scalanie własnych ćwiczeń z gotowymi ----------
+// Własne ćwiczenie o nazwie takiej samej (albo z literówką) jak ćwiczenie z listy staje się tym ćwiczeniem,
+// żeby historia i wykres w Progresie były wspólne. Kopia przed zmianą: ustawienie migBackup3.
+const lev = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length]; };
+async function mergeCustomDuplicates() {
+  const map = {};
+  for (const [cid, c] of Object.entries(S.custom || {})) {
+    const n = norm(c.name);
+    const hit = Object.entries(EXERCISES).find(([, e]) => norm(e.name) === n) || (n.length >= 6 ? Object.entries(EXERCISES).find(([, e]) => lev(norm(e.name), n) <= 1) : null);
+    if (hit) map[cid] = hit[0];
+  }
+  if (!Object.keys(map).length) return;
+  const ws = await db.all('workouts');
+  await db.setSetting('migBackup3', { workouts: ws, custom: S.custom, swaps: S.swaps });
+  for (const w of ws) {
+    let ch = false;
+    for (const [cid, bid] of Object.entries(map)) {
+      if (w.ex?.[cid]) { if (w.ex[bid]) w.ex[bid].sets.push(...w.ex[cid].sets); else w.ex[bid] = w.ex[cid]; delete w.ex[cid]; ch = true; }
+      for (const k of Object.keys(w.swap || {})) if (w.swap[k] === cid) { w.swap[k] = bid; ch = true; }
+    }
+    if (ch) await db.put('workouts', w);
+  }
+  const swaps = { ...S.swaps };
+  for (const k of Object.keys(swaps)) if (map[swaps[k]]) swaps[k] = map[swaps[k]];
+  const custom = { ...S.custom };
+  for (const cid of Object.keys(map)) { delete custom[cid]; delete CUSTOM[cid]; }
+  await saveSetting('swaps', swaps); await saveSetting('custom', custom);
+}
+
 // ---------- start ----------
 async function init() {
   await restoreOldPlan();
   await movePlan();
   for (const k of Object.keys(S)) S[k] = await db.getSetting(k, S[k]);
+  await mergeCustomDuplicates();
   Object.assign(CUSTOM, S.custom);
   const ws = await db.all('workouts');
   byDate = new Map(ws.map((w) => [w.date, w]));
@@ -106,7 +139,7 @@ function viewToday(date = today()) {
         <span class="sn">${idx + 1}</span>
         <span class="prev">${ps ? `${kgStr(num(ps.kg))} × ${ps.reps}` : '–'}</span>
         <input class="kg" inputmode="decimal" placeholder="${kgPh}" value="${s.kg}" aria-label="kg">
-        <input class="reps" inputmode="numeric" placeholder="${ps ? ps.reps : `${it.lo}–${it.hi}`}" value="${s.reps}" aria-label="powtórzenia">
+        <input class="reps" inputmode="decimal" placeholder="${ps ? ps.reps : `${it.lo}–${it.hi}`}" value="${s.reps}" aria-label="powtórzenia">
         <button class="chk" aria-label="seria zrobiona">✓</button>
       </div>`;
     }).join('');
@@ -156,35 +189,50 @@ function viewToday(date = today()) {
 }
 
 // ---------- zamiana ćwiczenia ----------
+const norm = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+
 function openSwap(orig, date) {
   const key = `${planKey(date)}:${orig}`;
   const curId = cur.swap[orig];
   const taken = new Set(Object.values(cur.swap).filter((x) => x !== curId));
   const group = exOf(orig).group;
-  const opts = [orig, ...(ALTS[orig] || []), ...Object.keys(CUSTOM).filter((c) => CUSTOM[c].group === group)]
+  const known = () => Object.entries({ ...EXERCISES, ...CUSTOM });
+  const suggested = [orig, ...(ALTS[orig] || []), ...Object.keys(CUSTOM).filter((c) => CUSTOM[c].group === group)]
     .filter((x, i, a) => a.indexOf(x) === i && !taken.has(x));
   const btn = (id) => `<button class="opt${id === curId ? ' on' : ''}" data-pick="${id}">
       <span>${exOf(id).name}${id === orig ? ' <small>(z planu)</small>' : ''}</span>${exOf(id).cable ? '<span class="cab">wyciąg</span>' : ''}</button>`;
   const el = openSheet(`
     <h2>Zamień: ${exOf(orig).name}</h2>
     <div class="seg"><label><input type="radio" name="mode" value="dzis" ${S.swaps[key] ? '' : 'checked'}> Tylko dziś</label><label><input type="radio" name="mode" value="stale" ${S.swaps[key] ? 'checked' : ''}> Na stałe w tym dniu</label></div>
-    <div class="opts">${opts.map(btn).join('')}</div>
-    <form class="form" id="customF"><label>Własne ćwiczenie<input name="n" placeholder="np. Cable Curl na linie" autocomplete="off"></label><button class="btn">Dodaj i wybierz</button></form>
-    <p class="muted">Zrobione już serie przechodzą na wybrane ćwiczenie. Zamiennik ma własną historię i wykres. Żeby wrócić do planu na stałe: „Na stałe” i ćwiczenie z planu.</p>
+    <div class="form" style="margin-top:12px"><label>Szukaj wśród swoich ćwiczeń albo wpisz nowe<input id="q" type="search" placeholder="np. pec deck" autocomplete="off"></label></div>
+    <div class="opts" id="res"></div>
+    <p class="muted">Zrobione już serie przechodzą na wybrane ćwiczenie. Ćwiczenie, które już robiłeś (też z innego dnia), ma wspólną historię i wykres. Żeby wrócić do planu na stałe: „Na stałe” i ćwiczenie z planu.</p>
     <button class="btn wide" data-close>Anuluj</button>`);
   const mode = () => el.querySelector('input[name=mode]:checked').value === 'stale';
-  el.querySelectorAll('[data-pick]').forEach((b) => b.onclick = () => applySwap(orig, b.dataset.pick, mode(), key));
-  el.querySelector('#customF').onsubmit = async (ev) => {
-    ev.preventDefault();
-    const name = ev.target.n.value.trim().replace(/[<>"&]/g, ''); if (!name) return;
-    let id = Object.entries({ ...EXERCISES, ...CUSTOM }).find(([, x]) => x.name.toLowerCase() === name.toLowerCase())?.[0];
-    if (!id) {
-      id = 'c_' + Date.now().toString(36);
+  const res = el.querySelector('#res');
+  const draw = () => {
+    const q = el.querySelector('#q').value.trim().replace(/[<>"&]/g, '');
+    let html;
+    if (!q) html = suggested.map(btn).join('');
+    else {
+      const toks = q.split(/\s+/).map(norm).filter(Boolean);
+      const hits = known().filter(([id, e]) => !taken.has(id) && toks.every((t) => norm(e.name).includes(t)))
+        .sort((a, b) => (b[1].group === group) - (a[1].group === group) || a[1].name.length - b[1].name.length).slice(0, 30).map(([id]) => id);
+      const exact = known().some(([, e]) => norm(e.name) === norm(q));
+      html = hits.map(btn).join('') + (exact ? '' : `<button class="opt add" data-new="${q}"><span>Dodaj nowe: „${q}”</span></button>`);
+    }
+    res.innerHTML = html;
+    res.querySelectorAll('[data-pick]').forEach((b) => b.onclick = () => applySwap(orig, b.dataset.pick, mode(), key));
+    const nb = res.querySelector('[data-new]');
+    if (nb) nb.onclick = async () => {
+      const name = nb.dataset.new, id = 'c_' + Date.now().toString(36);
       CUSTOM[id] = { name, group, cable: /cable|wyci|lin/i.test(name) };
       await saveSetting('custom', { ...CUSTOM });
-    }
-    applySwap(orig, id, mode(), key);
+      applySwap(orig, id, mode(), key);
+    };
   };
+  el.querySelector('#q').oninput = draw;
+  draw();
 }
 
 async function applySwap(orig, id, permanent, key) {
@@ -219,7 +267,7 @@ function toggleSet(row, exId) {
     const kgIn = $('.kg', row), repsIn = $('.reps', row);
     const before = cur.ex[exId].sets.slice(0, +row.dataset.i).filter((x) => x.done && x.kg !== '');
     if (s.kg === '') s.kg = before.length ? before[before.length - 1].kg : kgIn.placeholder || '';
-    if (s.reps === '' && /^\d+$/.test(repsIn.placeholder)) s.reps = repsIn.placeholder;
+    if (s.reps === '' && /^\d+([.,]\d+)?$/.test(repsIn.placeholder)) s.reps = repsIn.placeholder;
     if (s.reps === '' || num(s.reps) <= 0) { repsIn.focus(); row.classList.add('shake'); setTimeout(() => row.classList.remove('shake'), 400); return; }
     if (s.kg === '' && exOf(exId).bw) s.kg = '0';
     if (s.kg === '') { kgIn.focus(); row.classList.add('shake'); setTimeout(() => row.classList.remove('shake'), 400); return; }
