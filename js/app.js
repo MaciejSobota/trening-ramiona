@@ -8,10 +8,11 @@ import { lineChart } from './chart.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const main = $('#main');
-const S = { start: START_DEFAULT, after4: 'stay', step: 2.5, rest: 120, lastBackup: null, custom: {}, swaps: {} };
+const S = { start: START_DEFAULT, after4: 'stay', step: 2.5, rest: 120, lastBackup: null, custom: {}, swaps: {}, alias: {} };
 let byDate = new Map();
 let list = []; // treningi malejąco po dacie
 let cur = null; // edytowany trening
+const canon = (id) => S.alias[id] || id;
 const GROUP_LABEL = { biceps: 'Biceps', triceps: 'Triceps', inne: 'Reszta' };
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
@@ -69,6 +70,11 @@ async function mergeCustomDuplicates() {
     const hit = Object.entries(EXERCISES).find(([, e]) => norm(e.name) === n) || (n.length >= 6 ? Object.entries(EXERCISES).find(([, e]) => lev(norm(e.name), n) <= 1) : null);
     if (hit) map[cid] = hit[0];
   }
+  await applyMerge(map);
+}
+
+// map: {własne ćwiczenie: ćwiczenie, do którego trafia cała jego historia}
+async function applyMerge(map) {
   if (!Object.keys(map).length) return;
   const ws = await db.all('workouts');
   await db.setSetting('migBackup3', { workouts: ws, custom: S.custom, swaps: S.swaps });
@@ -83,8 +89,11 @@ async function mergeCustomDuplicates() {
   const swaps = { ...S.swaps };
   for (const k of Object.keys(swaps)) if (map[swaps[k]]) swaps[k] = map[swaps[k]];
   const custom = { ...S.custom };
-  for (const cid of Object.keys(map)) { delete custom[cid]; delete CUSTOM[cid]; }
-  await saveSetting('swaps', swaps); await saveSetting('custom', custom);
+  const alias = { ...S.alias };
+  for (const cid of Object.keys(map)) { if (CUSTOM[cid]) { delete custom[cid]; delete CUSTOM[cid]; } else alias[cid] = map[cid]; }
+  for (const k of Object.keys(alias)) if (map[alias[k]]) alias[k] = map[alias[k]];
+  await saveSetting('swaps', swaps); await saveSetting('custom', custom); await saveSetting('alias', alias);
+  byDate = new Map((await db.all('workouts')).map((w) => [w.date, w])); resort();
 }
 
 // ---------- start ----------
@@ -196,9 +205,9 @@ function openSwap(orig, date) {
   const curId = cur.swap[orig];
   const taken = new Set(Object.values(cur.swap).filter((x) => x !== curId));
   const group = exOf(orig).group;
-  const known = () => Object.entries({ ...EXERCISES, ...CUSTOM });
+  const known = () => Object.entries({ ...EXERCISES, ...CUSTOM }).filter(([id]) => !S.alias[id] || id === orig);
   const suggested = [orig, ...(ALTS[orig] || []), ...Object.keys(CUSTOM).filter((c) => CUSTOM[c].group === group)]
-    .filter((x, i, a) => a.indexOf(x) === i && !taken.has(x));
+    .filter((x, i, a) => a.indexOf(x) === i && !taken.has(x) && (!S.alias[x] || x === orig));
   const btn = (id) => `<button class="opt${id === curId ? ' on' : ''}" data-pick="${id}">
       <span>${exOf(id).name}${id === orig ? ' <small>(z planu)</small>' : ''}</span>${exOf(id).cable ? '<span class="cab">wyciąg</span>' : ''}</button>`;
   const el = openSheet(`
@@ -236,6 +245,7 @@ function openSwap(orig, date) {
 }
 
 async function applySwap(orig, id, permanent, key) {
+  id = canon(id);
   const old = cur.swap[orig];
   if (id !== old) {
     const data = cur.ex[old];
@@ -395,6 +405,7 @@ function viewCalendar(ym) {
 
 // ---------- PROGRES ----------
 function viewProgress(exId) {
+  if (exId && S.alias[exId]) exId = S.alias[exId];
   if (exId && (EXERCISES[exId] || CUSTOM[exId])) return viewExercise(exId);
   const curWeek = weekInfo(today(), S).week;
   const weeks = [];
@@ -412,19 +423,39 @@ function viewProgress(exId) {
   const groups = { biceps: [], triceps: [], inne: [] };
   for (const [id, ex] of Object.entries({ ...EXERCISES, ...CUSTOM })) {
     const hist = list.filter((w) => w.ex?.[id] && doneSets(w.ex[id]).length);
-    if (!PLAN_IDS.has(id) && !hist.length) continue;
+    if (S.alias[id] || (!PLAN_IDS.has(id) && !hist.length)) continue;
     const last = hist[0];
     const lastTxt = last ? doneSets(last.ex[id]).map((s) => `${kgStr(num(s.kg))}×${s.reps}`).join(', ') : 'jeszcze nie robione';
     groups[ex.group].push(`<a class="li" href="#progres/${id}"><span>${ex.name}</span><small>${last ? shortDate(last.date) + ': ' : ''}${lastTxt}</small></a>`);
   }
+  // możliwe duplikaty: ćwiczenia z historią, które różnią się tylko sprzętem w nazwie
+  const gear = new Set(['cable', 'db', 'ez', 'machine', 'smith', 'single', 'arm', 'seated', 'standing', 'lying', 'barbell']);
+  const core = (n) => n.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !gear.has(w)).join('');
+  const withHist = Object.entries({ ...EXERCISES, ...CUSTOM }).filter(([id]) => !S.alias[id])
+    .map(([id, e]) => ({ id, e, n: list.filter((w) => w.ex?.[id] && doneSets(w.ex[id]).length).length })).filter((x) => x.n);
+  const pairs = [];
+  for (let a = 0; a < withHist.length; a++) for (let b = a + 1; b < withHist.length; b++) {
+    const x = withHist[a], y = withHist[b];
+    if (core(x.e.name) && core(x.e.name) === core(y.e.name)) pairs.push([x, y]);
+  }
+  const dupHtml = pairs.length ? `<section class="card list"><h3>Możliwe duplikaty</h3><p class="muted">To samo ćwiczenie pod różnymi nazwami? Połącz, a historia i wykres będą wspólne.</p>${pairs.map(([x, y], i) => {
+    const to = PLAN_IDS.has(y.id) && !PLAN_IDS.has(x.id) ? y : PLAN_IDS.has(x.id) && !PLAN_IDS.has(y.id) ? x : (y.n > x.n ? y : x), from = to === x ? y : x;
+    return `<div class="li"><span>${x.e.name} (${x.n}×) ≈ ${y.e.name} (${y.n}×)</span><button class="btn small" data-from="${from.id}" data-to="${to.id}">Połącz w „${to.e.name}”</button></div>`; }).join('')}</section>` : '';
   main.innerHTML = `
     <header class="top"><h1>Progres</h1></header>
+    ${dupHtml}
     <section class="card">
       <h3>Serie na ramiona w tygodniu</h3>
       <div class="weeks">${bars}</div>
       <div class="legend"><i class="sw b"></i> biceps <i class="sw t"></i> triceps <i class="sw tg"></i> cel z planu</div>
     </section>
     ${Object.entries(groups).map(([g, items]) => `<section class="card list"><h3><span class="tag ${g}">${GROUP_LABEL[g]}</span></h3>${items.join('')}</section>`).join('')}`;
+  main.querySelectorAll('[data-from]').forEach((b) => b.onclick = async () => {
+    const f = b.dataset.from, t = b.dataset.to;
+    if (!confirm(`Połączyć „${exOf(f).name}” z „${exOf(t).name}”? Cała historia pierwszego przejdzie do drugiego.`)) return;
+    await applyMerge({ [f]: t });
+    viewProgress();
+  });
 }
 
 function viewExercise(id) {
@@ -452,7 +483,33 @@ function viewExercise(id) {
     </div>
     <section class="card"><h3>${unweightedBw ? 'Najlepsza seria (powtórzenia)' : 'Szacowany 1RM'}</h3>${lineChart(best, { unit: unweightedBw ? 'powt.' : 'kg' })}</section>
     ${unweightedBw ? '' : `<section class="card"><h3>Najcięższa seria (kg)</h3>${lineChart(maxKg, { unit: 'kg', color: 'var(--accent2)' })}</section>`}
+    ${hist.length ? `<button class="btn wide" id="mergeBtn">To samo ćwiczenie co inne? Połącz</button>` : ''}
     <section class="card list"><h3>Historia</h3>${histHtml || '<div class="empty">Jeszcze nie robione.</div>'}</section>`;
+  $('#mergeBtn')?.addEventListener('click', () => openMerge(id));
+}
+
+function openMerge(cid) {
+  const el = openSheet(`
+    <h2>Połącz: ${exOf(cid).name}</h2>
+    <p class="muted">Wybierz ćwiczenie, z którym to jest to samo. Cała historia „${exOf(cid).name}” przejdzie do niego i zniknie to osobne ćwiczenie.</p>
+    <div class="form"><label>Szukaj<input id="mq" type="search" placeholder="np. pec deck" autocomplete="off"></label></div>
+    <div class="opts" id="mres"></div>
+    <button class="btn wide" data-close>Anuluj</button>`);
+  const draw = () => {
+    const toks = el.querySelector('#mq').value.trim().split(/\s+/).map(norm).filter(Boolean);
+    const hits = Object.entries({ ...EXERCISES, ...CUSTOM }).filter(([id, e]) => id !== cid && !S.alias[id] && toks.every((t) => norm(e.name).includes(t))).slice(0, 30);
+    el.querySelector('#mres').innerHTML = hits.map(([id, e]) => `<button class="opt" data-into="${id}"><span>${e.name}</span></button>`).join('') || '<div class="empty">Nic nie pasuje.</div>';
+    el.querySelectorAll('[data-into]').forEach((b) => b.onclick = async () => {
+      const to = b.dataset.into;
+      if (!confirm(`Połączyć „${exOf(cid).name}” z „${exOf(to).name}”?`)) return;
+      await applyMerge({ [cid]: to });
+      el.hidden = true;
+      location.hash = '#progres/' + to;
+      route();
+    });
+  };
+  el.querySelector('#mq').oninput = draw;
+  draw();
 }
 
 // ---------- CIAŁO ----------
